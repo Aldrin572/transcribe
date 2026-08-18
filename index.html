@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Whisper Subtitle Studio</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --border: #334155;
+      --primary: #38bdf8;
+      --primary-hover: #0284c7;
+      --accent: #10b981;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --danger: #ef4444;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background-color: var(--bg); color: var(--text); padding: 16px; max-width: 1000px; margin: 0 auto; line-height: 1.5; }
+
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+    h1 { font-size: 1.4rem; color: var(--primary); display: flex; align-items: center; gap: 8px; }
+    
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    
+    /* Upload Zone */
+    .upload-zone { border: 2px dashed var(--primary); border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; transition: 0.2s; background: rgba(56, 189, 248, 0.03); }
+    .upload-zone:hover, .upload-zone.dragover { background: rgba(56, 189, 248, 0.1); }
+    .upload-zone input { display: none; }
+
+    /* Controls Grid */
+    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+    .control-group { display: flex; flex-direction: column; gap: 4px; }
+    label { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
+    input[type="range"], input[type="number"], input[type="text"] { width: 100%; background: #0f172a; border: 1px solid var(--border); color: var(--text); padding: 8px; border-radius: 6px; }
+
+    /* Buttons */
+    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    button { background: var(--primary); color: #000; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; transition: 0.2s; }
+    button:hover { background: var(--primary-hover); color: #fff; }
+    button.btn-accent { background: var(--accent); color: #000; }
+    button.btn-secondary { background: #334155; color: var(--text); }
+    button.btn-danger { background: var(--danger); color: #fff; }
+    
+    /* Status & Stats */
+    .status { display: none; padding: 12px; border-radius: 8px; background: #1e293b; border-left: 4px solid var(--primary); margin: 12px 0; font-size: 0.9rem; }
+    .stats-bar { display: flex; gap: 16px; flex-wrap: wrap; background: #0f172a; padding: 10px 14px; border-radius: 8px; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 12px; }
+    .stats-bar span strong { color: var(--primary); }
+
+    /* Textarea & Output */
+    textarea { width: 100%; height: 220px; background: #0f172a; border: 1px solid var(--border); color: var(--text); padding: 12px; border-radius: 8px; font-family: monospace; font-size: 0.85rem; resize: vertical; }
+
+    /* History List */
+    .history-list { list-style: none; display: flex; flex-direction: column; gap: 8px; max-height: 200px; overflow-y: auto; }
+    .history-item { display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
+    .history-item-info { cursor: pointer; flex-grow: 1; }
+    .history-item-info:hover { color: var(--primary); }
+
+    /* Config Drawer */
+    details summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>🎙️ Whisper Subtitle Studio</h1>
+    <details>
+      <summary>⚙️ Configuración del Worker</summary>
+      <div style="margin-top: 8px;">
+        <input type="text" id="workerUrl" value="https://whisper-worker.aldrinbelandria1521.workers.dev" placeholder="URL del Worker">
+      </div>
+    </details>
+  </header>
+
+  <!-- Area de Carga -->
+  <div class="card">
+    <div class="upload-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+      <p style="font-size: 1.1rem; font-weight: 600;">📁 Selecciona o arrastra un Video o Audio</p>
+      <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">Soporta MP4, WEBM, MOV, MP3, WAV, M4A, OGG, etc.</p>
+      <input type="file" id="fileInput" accept="audio/*,video/*">
+    </div>
+    <div class="status" id="statusBox"></div>
+  </div>
+
+  <!-- Controles de Fragmentación -->
+  <div class="card" id="editorCard" style="display: none;">
+    <h2 style="font-size: 1rem; margin-bottom: 8px;">🎛️ Ajuste de Fragmentación de Subtítulos</h2>
+    
+    <div class="btn-group">
+      <button class="btn-secondary" onclick="setPreset('shorts')">📱 Shorts / Reels (3 palabras)</button>
+      <button class="btn-secondary" onclick="setPreset('youtube')">📺 YouTube (7 palabras)</button>
+      <button class="btn-secondary" onclick="setPreset('cine')">🎬 Cine / Netflix (12 palabras)</button>
+    </div>
+
+    <div class="controls-grid">
+      <div class="control-group">
+        <label>Palabras por subtítulo: <strong id="valWords" style="color:var(--primary);">7</strong></label>
+        <input type="range" id="maxWords" min="1" max="25" value="7" oninput="updateSubtitles()">
+      </div>
+      <div class="control-group">
+        <label>Caracteres por línea: <strong id="valChars" style="color:var(--primary);">35</strong></label>
+        <input type="range" id="maxChars" min="10" max="80" value="35" oninput="updateSubtitles()">
+      </div>
+      <div class="control-group">
+        <label>Duración máx. (segundos): <strong id="valDuration" style="color:var(--primary);">3.0</strong></label>
+        <input type="range" id="maxDuration" min="1.0" max="10.0" step="0.5" value="3.0" oninput="updateSubtitles()">
+      </div>
+    </div>
+
+    <div class="stats-bar" style="margin-top: 12px;">
+      <span>Idioma: <strong id="statLang">-</strong></span>
+      <span>Duración: <strong id="statDuration">-</strong></span>
+      <span>Total Palabras: <strong id="statWordCount">-</strong></span>
+      <span>Bloques creados: <strong id="statBlocks">-</strong></span>
+    </div>
+
+    <!-- Pestañas de Vista -->
+    <div class="btn-group" style="margin-bottom: 8px;">
+      <button class="btn-secondary" onclick="switchTab('txt')">Texto Plano (.TXT)</button>
+      <button class="btn-secondary" onclick="switchTab('srt')">Subtítulos (.SRT)</button>
+      <button class="btn-secondary" onclick="switchTab('vtt')">Subtítulos (.VTT)</button>
+    </div>
+
+    <textarea id="outputText" readonly></textarea>
+
+    <!-- Exportar -->
+    <div class="btn-group">
+      <button class="btn-accent" onclick="copyCurrentOutput()">📋 Copiar al Portapapeles</button>
+      <button onclick="downloadCurrentOutput()">💾 Descargar Archivo</button>
+    </div>
+  </div>
+
+  <!-- Historial Guardado -->
+  <div class="card">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+      <h2 style="font-size: 1rem;">📜 Historial Guardado (Local)</h2>
+      <button class="btn-danger" style="padding: 4px 8px; font-size: 0.75rem;" onclick="clearHistory()">Borrar Historial</button>
+    </div>
+    <ul class="history-list" id="historyList"></ul>
+  </div>
+
+  <script>
+    let currentRawData = null;
+    let currentFileName = "";
+    let activeTab = "srt"; // txt, srt, vtt
+
+    // Inicializar app
+    document.addEventListener("DOMContentLoaded", () => {
+      renderHistory();
+      
+      const fileInput = document.getElementById("fileInput");
+      const dropZone = document.getElementById("dropZone");
+
+      fileInput.addEventListener("change", (e) => {
+        if (e.target.files.length) processFile(e.target.files[0]);
+      });
+
+      dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("dragover"); });
+      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("dragover");
+        if (e.dataTransfer.files.length) processFile(e.dataTransfer.files[0]);
+      });
+    });
+
+    // 1. Extractor de Audio en Navegador (Convierte cualquier Video/Audio a 16kHz Mono WAV ultra ligero)
+    async function extractAudioToMonoWav(file) {
+      showStatus("🔄 Extrayendo y optimizando pista de audio desde tu dispositivo...");
+      const arrayBuffer = await file.arrayBuffer();
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const decodedBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+
+      // Renderizar a 16000 Hz Mono
+      const offlineCtx = new OfflineAudioContext(1, Math.ceil(decodedBuffer.duration * 16000), 16000);
+      const source = offlineCtx.createBufferSource();
+      source.buffer = decodedBuffer;
+      source.connect(offlineCtx.destination);
+      source.start(0);
+
+      const monoBuffer = await offlineCtx.startRendering();
+      return encodeWav(monoBuffer);
+    }
+
+    // Codificador nativo WAV 16bit PCM 16kHz
+    function encodeWav(audioBuffer) {
+      const numOfChan = 1;
+      const length = audioBuffer.length * 2 + 44;
+      const buffer = new ArrayBuffer(length);
+      const view = new DataView(buffer);
+      const channels = [];
+      let sample;
+      let offset = 0;
+      let pos = 0;
+
+      function setUint16(data) { view.setUint16(pos, data, true); pos += 2; }
+      function setUint32(data) { view.setUint32(pos, data, true); pos += 4; }
+
+      // WAV Header
+      setUint32(0x46464952); // "RIFF"
+      setUint32(length - 8);
+      setUint32(0x45564157); // "WAVE"
+      setUint32(0x20746d66); // "fmt "
+      setUint32(16);         // length
+      setUint16(1);          // PCM
+      setUint16(numOfChan);
+      setUint32(16000);      // Sample Rate
+      setUint32(16000 * 2);  // Byte Rate
+      setUint16(2);          // Block Align
+      setUint16(16);         // Bits per sample
+      setUint32(0x61746164); // "data"
+      setUint32(length - pos - 4);
+
+      channels.push(audioBuffer.getChannelData(0));
+
+      while (offset < audioBuffer.length) {
+        sample = Math.max(-1, Math.min(1, channels[0][offset]));
+        sample = (0.5 + sample < 0 ? sample * 32768 : sample * 32767) | 0;
+        view.setInt16(pos, sample, true);
+        pos += 2;
+        offset++;
+      }
+
+      return buffer;
+    }
+
+    // 2. Procesar y enviar a Cloudflare Worker
+    async function processFile(file) {
+      currentFileName = file.name.replace(/\.[^/.]+$/, "");
+      const workerUrl = document.getElementById("workerUrl").value.trim();
+
+      try {
+        let wavBuffer;
+        try {
+          wavBuffer = await extractAudioToMonoWav(file);
+        } catch (e) {
+          showStatus("⚠️ No se pudo extraer audio localmente. Enviando archivo original...");
+          wavBuffer = await file.arrayBuffer();
+        }
+
+        showStatus("🚀 Enviando audio optimizado a Cloudflare Workers AI...");
+
+        const response = await fetch(workerUrl, {
+          method: "POST",
+          headers: { "Content-Type": "audio/wav" },
+          body: wavBuffer
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || "Error al procesar transcripción");
+        }
+
+        currentRawData = data.result;
+        
+        // Guardar respuesta completa en LocalStorage
+        saveToHistory(currentFileName, currentRawData);
+
+        showStatus("✅ ¡Transcripción completada!", "green");
+        document.getElementById("editorCard").style.display = "block";
+        updateSubtitles();
+
+      } catch (err) {
+        showStatus("❌ Error: " + err.message, "red");
+      }
+    }
+
+    // 3. Re-fragmentación dinámica (Local 0ms)
+    function fragmentSubtitles(segments, maxWords, maxChars, maxDuration, maxGap = 0.6) {
+      let allWords = [];
+      for (let seg of segments) {
+        if (seg.words) {
+          for (let w of seg.words) {
+            allWords.push({
+              word: (w.word || "").trim(),
+              start: w.start || 0,
+              end: w.end || 0
+            });
+          }
+        }
+      }
+
+      if (!allWords.length) return segments;
+
+      let customSegments = [];
+      let currentChunk = [];
+
+      for (let w of allWords) {
+        if (!w.word) continue;
+
+        if (!currentChunk.length) {
+          currentChunk.push(w);
+          continue;
+        }
+
+        let currentDuration = w.end - currentChunk[0].start;
+        let proposedText = currentChunk.map(x => x.word).join(" ") + " " + w.word;
+        let silenceGap = w.start - currentChunk[currentChunk.length - 1].end;
+
+        if (currentChunk.length >= maxWords || proposedText.length > maxChars || currentDuration > maxDuration || silenceGap > maxGap) {
+          customSegments.push({
+            start: currentChunk[0].start,
+            end: currentChunk[currentChunk.length - 1].end,
+            text: currentChunk.map(x => x.word).join(" ")
+          });
+          currentChunk = [w];
+        } else {
+          currentChunk.push(w);
+        }
+      }
+
+      if (currentChunk.length) {
+        customSegments.push({
+          start: currentChunk[0].start,
+          end: currentChunk[currentChunk.length - 1].end,
+          text: currentChunk.map(x => x.word).join(" ")
+        });
+      }
+
+      return customSegments;
+    }
+
+    // Actualizar vista según controles
+    function updateSubtitles() {
+      if (!currentRawData) return;
+
+      const maxWords = parseInt(document.getElementById("maxWords").value);
+      const maxChars = parseInt(document.getElementById("maxChars").value);
+      const maxDuration = parseFloat(document.getElementById("maxDuration").value);
+
+      document.getElementById("valWords").innerText = maxWords;
+      document.getElementById("valChars").innerText = maxChars;
+      document.getElementById("valDuration").innerText = maxDuration.toFixed(1);
+
+      const rawSegments = currentRawData.segments || [];
+      const fragmented = fragmentSubtitles(rawSegments, maxWords, maxChars, maxDuration);
+
+      // Métricas
+      const info = currentRawData.transcription_info || {};
+      document.getElementById("statLang").innerText = (info.language || "es").toUpperCase();
+      document.getElementById("statDuration").innerText = Math.round(info.duration || 0) + "s";
+      document.getElementById("statWordCount").innerText = currentRawData.word_count || 0;
+      document.getElementById("statBlocks").innerText = fragmented.length;
+
+      // Renderizar texto según tab activo
+      const textarea = document.getElementById("outputText");
+      if (activeTab === "txt") {
+        textarea.value = currentRawData.text || "";
+      } else if (activeTab === "srt") {
+        textarea.value = generateSRT(fragmented);
+      } else if (activeTab === "vtt") {
+        textarea.value = generateVTT(fragmented);
+      }
+    }
+
+    function setPreset(type) {
+      if (type === 'shorts') {
+        document.getElementById("maxWords").value = 3;
+        document.getElementById("maxChars").value = 20;
+        document.getElementById("maxDuration").value = 2.0;
+      } else if (type === 'youtube') {
+        document.getElementById("maxWords").value = 7;
+        document.getElementById("maxChars").value = 35;
+        document.getElementById("maxDuration").value = 3.5;
+      } else if (type === 'cine') {
+        document.getElementById("maxWords").value = 12;
+        document.getElementById("maxChars").value = 60;
+        document.getElementById("maxDuration").value = 5.0;
+      }
+      updateSubtitles();
+    }
+
+    function switchTab(tab) {
+      activeTab = tab;
+      updateSubtitles();
+    }
+
+    // Generadores de formato SRT / VTT
+    function secondsToSrt(sec) {
+      let h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+      let ms = Math.round((sec - Math.floor(sec)) * 1000);
+      if (ms >= 1000) { ms -= 1000; s++; }
+      return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')},${String(ms).padStart(3,'0')}`;
+    }
+
+    function generateSRT(segments) {
+      return segments.map((seg, i) => `${i + 1}\n${secondsToSrt(seg.start)} --> ${secondsToSrt(seg.end)}\n${seg.text.trim()}\n`).join("\n");
+    }
+
+    function secondsToVtt(sec) {
+      let h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+      let ms = Math.round((sec - Math.floor(sec)) * 1000);
+      if (ms >= 1000) { ms -= 1000; s++; }
+      return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;
+    }
+
+    function generateVTT(segments) {
+      return "WEBVTT\n\n" + segments.map(seg => `${secondsToVtt(seg.start)} --> ${secondsToVtt(seg.end)}\n${seg.text.trim()}\n`).join("\n");
+    }
+
+    // Copiar y Descargar
+    function copyCurrentOutput() {
+      const textarea = document.getElementById("outputText");
+      textarea.select();
+      navigator.clipboard.writeText(textarea.value);
+      alert("📋 Copiado al portapapeles");
+    }
+
+    function downloadCurrentOutput() {
+      const content = document.getElementById("outputText").value;
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${currentFileName || "subtitulos"}.${activeTab}`;
+      a.click();
+    }
+
+    // Gestor de LocalStorage (Historial)
+    function saveToHistory(fileName, rawData) {
+      let history = JSON.parse(localStorage.getItem("whisper_history") || "[]");
+      history.unshift({
+        id: Date.now(),
+        fileName,
+        date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        rawData
+      });
+      // Guardar últimos 10 elementos
+      history = history.slice(0, 10);
+      localStorage.setItem("whisper_history", JSON.stringify(history));
+      renderHistory();
+    }
+
+    function renderHistory() {
+      const history = JSON.parse(localStorage.getItem("whisper_history") || "[]");
+      const list = document.getElementById("historyList");
+      list.innerHTML = "";
+
+      if (!history.length) {
+        list.innerHTML = `<li style="font-size:0.8rem; color:var(--text-muted);">Sin transcripciones recientes</li>`;
+        return;
+      }
+
+      history.forEach((item, index) => {
+        const li = document.createElement("li");
+        li.className = "history-item";
+        li.innerHTML = `
+          <div class="history-item-info" onclick="loadHistoryItem(${index})">
+            <strong>${item.fileName}</strong> <span style="color:var(--text-muted); font-size:0.75rem;">(${item.date})</span>
+          </div>
+          <button class="btn-danger" style="padding:2px 6px; font-size:0.75rem;" onclick="deleteHistoryItem(${index})">✕</button>
+        `;
+        list.appendChild(li);
+      });
+    }
+
+    function loadHistoryItem(index) {
+      const history = JSON.parse(localStorage.getItem("whisper_history") || "[]");
+      if (history[index]) {
+        currentFileName = history[index].fileName;
+        currentRawData = history[index].rawData;
+        document.getElementById("editorCard").style.display = "block";
+        updateSubtitles();
+      }
+    }
+
+    function deleteHistoryItem(index) {
+      let history = JSON.parse(localStorage.getItem("whisper_history") || "[]");
+      history.splice(index, 1);
+      localStorage.setItem("whisper_history", JSON.stringify(history));
+      renderHistory();
+    }
+
+    function clearHistory() {
+      localStorage.removeItem("whisper_history");
+      renderHistory();
+    }
+
+    function showStatus(msg, color = "blue") {
+      const box = document.getElementById("statusBox");
+      box.style.display = "block";
+      box.innerText = msg;
+    }
+  </script>
+</body>
+</html>
