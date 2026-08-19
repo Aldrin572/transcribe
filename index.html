@@ -166,14 +166,13 @@
       });
     });
 
-    // 1. Extractor de Audio en Navegador (Convierte cualquier Video/Audio a 16kHz Mono WAV ultra ligero)
+    // 1. Extractor de Audio en Navegador
     async function extractAudioToMonoWav(file) {
       showStatus("🔄 Extrayendo y optimizando pista de audio desde tu dispositivo...");
       const arrayBuffer = await file.arrayBuffer();
       const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const decodedBuffer = await audioCtx.decodeAudioData(arrayBuffer);
 
-      // Renderizar a 16000 Hz Mono
       const offlineCtx = new OfflineAudioContext(1, Math.ceil(decodedBuffer.duration * 16000), 16000);
       const source = offlineCtx.createBufferSource();
       source.buffer = decodedBuffer;
@@ -198,7 +197,6 @@
       function setUint16(data) { view.setUint16(pos, data, true); pos += 2; }
       function setUint32(data) { view.setUint32(pos, data, true); pos += 4; }
 
-      // WAV Header
       setUint32(0x46464952); // "RIFF"
       setUint32(length - 8);
       setUint32(0x45564157); // "WAVE"
@@ -256,7 +254,6 @@
 
         currentRawData = data.result;
         
-        // Guardar respuesta completa en LocalStorage
         saveToHistory(currentFileName, currentRawData);
 
         showStatus("✅ ¡Transcripción completada!", "green");
@@ -268,22 +265,55 @@
       }
     }
 
-    // 3. Re-fragmentación dinámica (Local 0ms)
-    function fragmentSubtitles(segments, maxWords, maxChars, maxDuration, maxGap = 0.6) {
-      let allWords = [];
-      for (let seg of segments) {
-        if (seg.words) {
-          for (let w of seg.words) {
-            allWords.push({
-              word: (w.word || "").trim(),
-              start: w.start || 0,
-              end: w.end || 0
-            });
+    // Extrae de forma flexible la lista completa de palabras con sus marcas de tiempo exactas
+    function extractAllWords(rawData) {
+      if (!rawData) return [];
+      let rawWords = [];
+
+      // Caso A: Formato de Cloudflare Workers AI (@cf/openai/whisper en la raíz)
+      if (Array.isArray(rawData.words) && rawData.words.length > 0) {
+        rawWords = rawData.words;
+      }
+      // Caso B: Formato estándar OpenAI Whisper (dentro de segments[].words)
+      else if (Array.isArray(rawData.segments)) {
+        for (let seg of rawData.segments) {
+          if (Array.isArray(seg.words) && seg.words.length > 0) {
+            rawWords.push(...seg.words);
           }
         }
       }
 
-      if (!allWords.length) return segments;
+      // Normalizar y filtrar las palabras válidas preservando el tiempo de inicio real
+      return rawWords.map(w => {
+        let text = typeof w === 'string' ? w : (w.word || w.text || "");
+        let startVal = typeof w.start === 'number' ? w.start : (typeof w.start_time === 'number' ? w.start_time : null);
+        let endVal = typeof w.end === 'number' ? w.end : (typeof w.end_time === 'number' ? w.end_time : null);
+
+        return {
+          word: text.trim(),
+          start: startVal,
+          end: endVal
+        };
+      }).filter(w => w.word !== "" && w.start !== null && w.end !== null);
+    }
+
+    // 3. Re-fragmentación dinámica con detección exacta del inicio de habla
+    function fragmentSubtitles(rawData, maxWords, maxChars, maxDuration, maxGap = 0.6) {
+      if (!rawData) return [];
+
+      let allWords = extractAllWords(rawData);
+
+      // Si no existen marcas de tiempo por palabra, recurrir a segmentos directos
+      if (!allWords.length) {
+        if (Array.isArray(rawData.segments)) {
+          return rawData.segments.map(seg => ({
+            start: typeof seg.start === 'number' ? seg.start : 0,
+            end: typeof seg.end === 'number' ? seg.end : 0,
+            text: (seg.text || "").trim()
+          }));
+        }
+        return [];
+      }
 
       let customSegments = [];
       let currentChunk = [];
@@ -302,7 +332,7 @@
 
         if (currentChunk.length >= maxWords || proposedText.length > maxChars || currentDuration > maxDuration || silenceGap > maxGap) {
           customSegments.push({
-            start: currentChunk[0].start,
+            start: currentChunk[0].start, // Tiempo exacto en que se pronuncia la primera palabra del bloque
             end: currentChunk[currentChunk.length - 1].end,
             text: currentChunk.map(x => x.word).join(" ")
           });
@@ -335,20 +365,21 @@
       document.getElementById("valChars").innerText = maxChars;
       document.getElementById("valDuration").innerText = maxDuration.toFixed(1);
 
-      const rawSegments = currentRawData.segments || [];
-      const fragmented = fragmentSubtitles(rawSegments, maxWords, maxChars, maxDuration);
+      const fragmented = fragmentSubtitles(currentRawData, maxWords, maxChars, maxDuration);
 
       // Métricas
       const info = currentRawData.transcription_info || {};
-      document.getElementById("statLang").innerText = (info.language || "es").toUpperCase();
-      document.getElementById("statDuration").innerText = Math.round(info.duration || 0) + "s";
-      document.getElementById("statWordCount").innerText = currentRawData.word_count || 0;
+      const allWords = extractAllWords(currentRawData);
+      
+      document.getElementById("statLang").innerText = (info.language || currentRawData.language || "es").toUpperCase();
+      document.getElementById("statDuration").innerText = Math.round(info.duration || currentRawData.duration || 0) + "s";
+      document.getElementById("statWordCount").innerText = currentRawData.word_count || allWords.length || 0;
       document.getElementById("statBlocks").innerText = fragmented.length;
 
       // Renderizar texto según tab activo
       const textarea = document.getElementById("outputText");
       if (activeTab === "txt") {
-        textarea.value = currentRawData.text || "";
+        textarea.value = currentRawData.text || fragmented.map(s => s.text).join(" ");
       } else if (activeTab === "srt") {
         textarea.value = generateSRT(fragmented);
       } else if (activeTab === "vtt") {
@@ -378,27 +409,51 @@
       updateSubtitles();
     }
 
-    // Generadores de formato SRT / VTT
+    // Generadores matemáticos exactos de formato SRT / VTT sin problemas de desbordamiento
     function secondsToSrt(sec) {
-      let h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
-      let ms = Math.round((sec - Math.floor(sec)) * 1000);
-      if (ms >= 1000) { ms -= 1000; s++; }
+      if (isNaN(sec) || sec == null || sec < 0) sec = 0;
+      let totalMs = Math.round(sec * 1000);
+      let ms = totalMs % 1000;
+      let totalSec = Math.floor(totalMs / 1000);
+      let s = totalSec % 60;
+      let m = Math.floor(totalSec / 60) % 60;
+      let h = Math.floor(totalSec / 3600);
+
       return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')},${String(ms).padStart(3,'0')}`;
     }
 
     function generateSRT(segments) {
-      return segments.map((seg, i) => `${i + 1}\n${secondsToSrt(seg.start)} --> ${secondsToSrt(seg.end)}\n${seg.text.trim()}\n`).join("\n");
+      if (!segments || !segments.length) return "";
+      return segments.map((seg, i) => {
+        const start = secondsToSrt(seg.start);
+        const end = secondsToSrt(seg.end);
+        const text = (seg.text || "").trim();
+        return `${i + 1}\n${start} --> ${end}\n${text}\n`;
+      }).join("\n");
     }
 
     function secondsToVtt(sec) {
-      let h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
-      let ms = Math.round((sec - Math.floor(sec)) * 1000);
-      if (ms >= 1000) { ms -= 1000; s++; }
+      if (isNaN(sec) || sec == null || sec < 0) sec = 0;
+      let totalMs = Math.round(sec * 1000);
+      let ms = totalMs % 1000;
+      let totalSec = Math.floor(totalMs / 1000);
+      let s = totalSec % 60;
+      let m = Math.floor(totalSec / 60) % 60;
+      let h = Math.floor(totalSec / 3600);
+
       return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;
     }
 
     function generateVTT(segments) {
-      return "WEBVTT\n\n" + segments.map(seg => `${secondsToVtt(seg.start)} --> ${secondsToVtt(seg.end)}\n${seg.text.trim()}\n`).join("\n");
+      if (!segments || !segments.length) return "WEBVTT\n\n";
+      const body = segments.map(seg => {
+        const start = secondsToVtt(seg.start);
+        const end = secondsToVtt(seg.end);
+        const text = (seg.text || "").trim();
+        return `${start} --> ${end}\n${text}\n`;
+      }).join("\n");
+
+      return "WEBVTT\n\n" + body;
     }
 
     // Copiar y Descargar
@@ -427,7 +482,6 @@
         date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         rawData
       });
-      // Guardar últimos 10 elementos
       history = history.slice(0, 10);
       localStorage.setItem("whisper_history", JSON.stringify(history));
       renderHistory();
